@@ -256,21 +256,9 @@ int main() {
     printf("[Time] 4. 构建线性方程组 Af = b elapsed: %lld ms\n", ms);
 
     std::cout << "Linear system constructed successfully." << std::endl;
-    std::cout << "Values size: " << nonZeroValueVec.size() << std::endl;
+    std::cout << "NonZeroValueVec size: " << nonZeroValueVec.size() << std::endl;
     std::cout << "Column index size: " << columnIndexVec.size() << std::endl;
     std::cout << "Row pointer size: " << rowPointerVec.size() << std::endl;
-
-    // 输出部分矩阵信息用于验证
-    std::cout << "First few elements of the linear system:" << std::endl;
-    for (int i = 0; i < std::min(10, static_cast<int>(matrixASize)); ++i) {
-        std::cout << "Row " << i << ": ";
-        int start = rowPointerVec[i];
-        int end = rowPointerVec[i + 1];
-        for (int j = start; j < end; ++j) {
-            std::cout << "(" << nonZeroValueVec[j] << ", col=" << columnIndexVec[j] << ") ";
-        }
-        std::cout << "| b_R=" << b[0][i] << ", b_G=" << b[1][i] << ", b_B=" << b[2][i] << std::endl;
-    }
 
     // -------- 5. 使用 AMGX 求解线性方程组 -------- //
     //（对 R/G/B 三个通道分别求解）
