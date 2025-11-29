@@ -16,6 +16,8 @@ std::string BACKGROUND_IMG_PATH = INPUT_IMG_DIR + "\\bg.jpg";
 std::string FOREGROUND_IMG_PATH = INPUT_IMG_DIR + "\\fg.jpg";
 std::string MASK_IMG_PATH = INPUT_IMG_DIR + "\\mask.jpg";
 
+const double GRADIENT_MIX_WEIGHT = 20;
+
 // 辅助函数：将坐标转换为索引
 int getPixelIndex(cv::Point p, int width) {
     return p.y * width + p.x;
@@ -164,8 +166,8 @@ int main() {
             // a) 若当前像素 index 的所有四个合法邻居 (ni, nj) 都满足 processed_mask(ni, nj) == 1 (即都是前景像素)。
             //     则认为当前像素 index 是泊松融合区域的内部点。
             // b) 对于此内部点 index，执行以下操作：
-            //    i) 计算拉普拉斯梯度引导项 g:
-            //        g =  fg(i-1,j) + fg(i+1,j) + fg(i,j-1) + fg(i,j+1) - 4 * fg(i,j)
+            //    i) 计算拉普拉斯梯度引导项 gradient:
+            //        gradient =  fg(i-1,j) + fg(i+1,j) + fg(i,j-1) + fg(i,j+1) - 4 * fg(i,j)
             //         (注意：此处必须使用前景图像 fg 来计算梯度，这是泊松图像编辑的核心约束)。
             //    ii) 在 CSR 格式中填充矩阵 A 的第 index 行:
             //        - 在 nonZeroValueVec 向量末尾添加值 -4.0。
@@ -175,22 +177,9 @@ int main() {
             //           (可以通过查找 pixelIndexInROIVec 数组或预先建立坐标到索引的哈希映射来加速)
             //         - 在 nonZeroValueVec 向量末尾添加值 1.0。
             //         - 在 columnIndexVec 向量末尾添加列索引 neighbor_index (对应 A[index][neighbor_index] = 1)。
-            //     iii) 设置右端向量 b[index] = g (将计算出的梯度值赋予 b 的对应位置)。
+            //     iii) 设置右端向量 b[index] = gradient (将计算出的梯度值赋予 b 的对应位置)。
             //     iv) 更新行指针 rowPointerVec[index + 1] = nonZeroValueVec.size()。
-            cv::Vec3d fgCenter = fg.at<cv::Vec3b>(i, j);
-            cv::Vec3d g(0, 0, 0);
-            
-            for (auto& neighbor : neighbors) {
-                cv::Vec3d neighborPixel(0, 0, 0);
-                if (neighbor.x >= 0 && neighbor.x < fg.cols && 
-                    neighbor.y >= 0 && neighbor.y < fg.rows) {
-                    cv::Vec3b neighborVal = fg.at<cv::Vec3b>(neighbor);
-                    neighborPixel = cv::Vec3d(neighborVal[0], neighborVal[1], neighborVal[2]);
-                }
-                g += neighborPixel;
-            }
-            g -= 4 * cv::Vec3d(fgCenter[0], fgCenter[1], fgCenter[2]);
-
+    
             // 在 nonZeroValueVec 向量末尾添加值 -4.0 (对应 A[index][index] = -4)
             nonZeroValueVec.push_back(-4.0);
             // 在 columnIndexVec 向量末尾添加列索引 index
@@ -212,9 +201,50 @@ int main() {
                 }
             }
 
-            // 设置右端向量 b[index] = g
+            // 设置右端向量 b[index] = gradient
+            cv::Vec3d gradient(0, 0, 0);
+            cv::Vec3d fgCenter = fg.at<cv::Vec3b>(i, j);
+
+            // 直接使用 前景图计算拉普拉斯算子
+            // for (auto& neighbor : neighbors) {
+            //     cv::Vec3d neighborPixel(0, 0, 0);
+            //     if (neighbor.x >= 0 && neighbor.x < fg.cols && 
+            //         neighbor.y >= 0 && neighbor.y < fg.rows) {
+            //         cv::Vec3b neighborVal = fg.at<cv::Vec3b>(neighbor);
+            //         neighborPixel = cv::Vec3d(neighborVal[0], neighborVal[1], neighborVal[2]);
+            //     }
+            //     gradient += neighborPixel;
+            // }
+            // gradient -= 4 * cv::Vec3d(fgCenter[0], fgCenter[1], fgCenter[2]);
+
+            // 混合前景图的梯度计算 梯度
+            cv::Vec3d bgCenter = bg.at<cv::Vec3b>(i, j);
+            for (auto& neighbor : neighbors) {
+                if (neighbor.x >= 0 && neighbor.x < bg.cols && 
+                    neighbor.y >= 0 && neighbor.y < bg.rows) {
+                    cv::Vec3b fgNeighbor = fg.at<cv::Vec3b>(neighbor);
+                    cv::Vec3b bgNeighbor = bg.at<cv::Vec3b>(neighbor);
+                    cv::Vec3d fgNeighborPixel = cv::Vec3d(fgNeighbor[0], fgNeighbor[1], fgNeighbor[2]);
+                    cv::Vec3d bgNeighborPixel = cv::Vec3d(bgNeighbor[0], bgNeighbor[1], bgNeighbor[2]);
+
+                    cv::Vec3d fgGradient = fgNeighborPixel - fgCenter;
+                    cv::Vec3d bgGradient = bgNeighborPixel - bgCenter;
+
+                    cv::Vec3d mixedGradient(0, 0, 0);
+
+                    for (int channelIndex = 0; channelIndex < 3; ++channelIndex) {
+                        if (std::abs(fgGradient[channelIndex] * GRADIENT_MIX_WEIGHT) > std::abs(bgGradient[channelIndex])) {
+                            mixedGradient[channelIndex] += fgGradient[channelIndex];
+                        } else {
+                            mixedGradient[channelIndex] += bgGradient[channelIndex];
+                        }
+                    }
+                    gradient += mixedGradient;
+                }
+            }
+            // -------- -------- //
             for (int c = 0; c < 3; ++c) {
-                b[c][index] = g[c];
+                b[c][index] = gradient[c];
             }
         }
         // 更新行指针
